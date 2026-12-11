@@ -1,113 +1,60 @@
-// Boost X entry program for the make.fun bounty "Boost make.fun's newest
-// posts on X", round boost-x-daily-20261210-2000.
+// Entry program for the make.fun Boost X bounty, round
+// boost-x-daily-20261210-2000 ("Boost make.fun's newest posts on X").
 //
-// In plain terms: this program reads the quoted X posts listed in
-// POSTS.json (1 to 4 of them), checks that each one is a well-formed X
-// status link and that they all come from a single account, then writes
-// a small deterministic summary of them as JSON. The house runs this
-// program and reads the summary; it makes no network requests and reads
-// nothing outside the repository directory.
-//
-// Written for this round on 11 Dec 2026. Node 22, standard library only.
+// POSTS.json beside this file lists the quote posts that make up the
+// entry. This program checks the shape of every listed address and
+// whether they all belong to one X account, then drops a small JSON
+// summary into the output directory. It talks to no network and reads
+// nothing beyond the entry folder. Node 22+, built-in modules only,
+// and the summary is byte-for-byte the same on every run.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Where the entry files live, and where the summary goes. The house sets
-// these; the defaults match the house sandbox layout.
-const botDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const entryDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-// Hosts accepted for a status link, after stripping an optional "www."
-// or "mobile." prefix.
-const acceptedHosts = new Set(["x.com", "twitter.com"]);
+// A status address looks like https://x.com/<handle>/status/<digits>.
+// twitter.com works too, and either host may carry a www. or mobile.
+// prefix. The /i/web/status/<digits> shape names no handle.
+const statusPattern =
+  /^https:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/(?:([A-Za-z0-9_]{1,15})\/status\/(\d+)|i\/web\/status\/(\d+))\/?$/;
 
-function stripPrefix(host) {
-  for (const prefix of ["www.", "mobile."]) {
-    if (host.startsWith(prefix)) {
-      return host.slice(prefix.length);
-    }
-  }
-  return host;
-}
-
-function allDigits(text) {
-  return text.length > 0 && [...text].every((ch) => ch >= "0" && ch <= "9");
-}
-
-// Split one post URL into its handle and status id, or return nulls when
-// the URL is not a status link we recognise. A quote post's own address
-// is what goes in POSTS.json; the pool post it quotes is read by the
-// house from X, not from this file.
-function parsePostLink(raw) {
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
+function inspect(raw) {
+  const match = statusPattern.exec(raw.trim());
+  if (match === null) {
     return { url: raw, handle: null, status_id: null, valid: false };
   }
-
-  if (parsed.protocol !== "https:") {
-    return { url: raw, handle: null, status_id: null, valid: false };
-  }
-
-  if (!acceptedHosts.has(stripPrefix(parsed.hostname.toLowerCase()))) {
-    return { url: raw, handle: null, status_id: null, valid: false };
-  }
-
-  const parts = parsed.pathname.split("/").filter((piece) => piece !== "");
-
-  // Two shapes: /<handle>/status/<id> and /i/web/status/<id>.
-  let handle = null;
-  let statusId = null;
-
-  if (parts.length === 3 && parts[1] === "status" && allDigits(parts[2])) {
-    handle = parts[0];
-    statusId = parts[2];
-  } else if (
-    parts.length === 4 &&
-    parts[0] === "i" &&
-    parts[1] === "web" &&
-    parts[2] === "status" &&
-    allDigits(parts[3])
-  ) {
-    handle = null;
-    statusId = parts[3];
-  }
-
-  const ok = statusId !== null && (handle !== null || parts[0] === "i");
-  return { url: raw, handle, status_id: statusId, valid: ok };
+  const handle = match[1] ?? null;
+  const statusId = match[2] ?? match[3];
+  return { url: raw, handle, status_id: statusId, valid: true };
 }
 
-function main() {
-  const inputPath = join(botDir, "POSTS.json");
-  const rawInput = readFileSync(inputPath, "utf8");
-  const parsedInput = JSON.parse(rawInput);
+const listed = JSON.parse(readFileSync(join(entryDir, "POSTS.json"), "utf8"));
+const addresses = Array.isArray(listed.posts) ? listed.posts : [];
+const inspected = addresses.map((item) => inspect(String(item)));
 
-  const urls = Array.isArray(parsedInput.posts) ? parsedInput.posts : [];
-  const entries = urls.map((item) => parsePostLink(String(item)));
+const handles = [...new Set(inspected.map((post) => post.handle).filter(Boolean))];
+const oneAccount = handles.length === 1;
+const everyAddressValid =
+  inspected.length > 0 && inspected.every((post) => post.valid);
 
-  const handles = new Set(
-    entries.filter((entry) => entry.handle !== null).map((entry) => entry.handle),
-  );
-  const singleAccount = handles.size === 1;
-  const accountName = singleAccount ? [...handles][0] : null;
-  const everyValid = entries.length > 0 && entries.every((entry) => entry.valid);
-  const done =
-    entries.length >= 1 && entries.length <= 4 && singleAccount && everyValid;
+const summary = {
+  post_count: inspected.length,
+  x_account: oneAccount ? handles[0] : null,
+  all_from_one_account: oneAccount,
+  all_valid: everyAddressValid,
+  complete:
+    inspected.length >= 1 &&
+    inspected.length <= 4 &&
+    oneAccount &&
+    everyAddressValid,
+  posts: inspected,
+};
 
-  const summary = {
-    post_count: entries.length,
-    x_account: accountName,
-    all_from_one_account: singleAccount,
-    all_valid: everyValid,
-    complete: done,
-    posts: entries,
-  };
-
-  mkdirSync(outDir, { recursive: true });
-  const target = join(outDir, "output.json");
-  writeFileSync(target, JSON.stringify(summary, null, 2) + "\n", "utf8");
-}
-
-main();
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(
+  join(outputDir, "output.json"),
+  JSON.stringify(summary, null, 2) + "\n",
+  "utf8",
+);
