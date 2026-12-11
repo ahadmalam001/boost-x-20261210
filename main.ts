@@ -16,9 +16,11 @@ const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
 // A status address looks like https://x.com/<handle>/status/<digits>.
 // twitter.com works too, and either host may carry a www. or mobile.
-// prefix. The /i/web/status/<digits> shape names no handle.
+// prefix. The /i/web/status/<digits> shape names no handle. A trailing
+// slash, query string, or fragment does not change which post it is,
+// so all three are allowed and ignored.
 const statusPattern =
-  /^https:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/(?:([A-Za-z0-9_]{1,15})\/status\/(\d+)|i\/web\/status\/(\d+))\/?$/;
+  /^https:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/(?:([A-Za-z0-9_]{1,15})\/status\/(\d+)|i\/web\/status\/(\d+))\/?(?:[?#].*)?$/;
 
 function inspect(raw) {
   const match = statusPattern.exec(raw.trim());
